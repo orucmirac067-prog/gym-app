@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newState, startWorkout } from '../js/logic.js'
-import { load, save, backupText, parseBackup } from '../js/store.js'
+import { load, save, dismissBroken, backupText, parseBackup } from '../js/store.js'
 
-const memory = (data = {}) => ({ data, getItem: k => data[k] ?? null, setItem(k, v) { data[k] = v } })
+const memory = (data = {}) => ({ data, getItem: k => data[k] ?? null, setItem(k, v) { data[k] = v }, removeItem(k) { delete data[k] } })
 function full() {
   const s = newState()
   s.exercises = [{ id: 'e1', name: 'Bankdrukken', start: { kg: 60, reps: 8 } }, { id: 'e2', name: 'Pull-up', start: null }]
@@ -14,7 +14,7 @@ function full() {
 }
 
 test('an empty phone starts with a new state', () => {
-  assert.deepEqual(load(memory()), { state: newState(), error: null })
+  assert.deepEqual(load(memory()), { state: newState(), broken: null, locked: false })
 })
 test('what is saved is loaded again', () => {
   const m = memory()
@@ -23,8 +23,17 @@ test('what is saved is loaded again', () => {
 })
 test('unreadable data is reported and kept', () => {
   const m = memory({ 'gym-app': '{kapot' })
-  assert.ok(load(m).error)
+  assert.deepEqual(load(m), { state: newState(), broken: '{kapot', locked: false })
   assert.equal(m.data['gym-app-kapot'], '{kapot')
+  save(m, newState())
+  assert.equal(load(m).broken, '{kapot')
+  dismissBroken(m)
+  assert.equal(load(m).broken, null)
+})
+test('saving is locked when unreadable data could not be copied', () => {
+  const m = memory({ 'gym-app': '{kapot' })
+  m.setItem = () => { throw new Error('vol') }
+  assert.deepEqual(load(m), { state: newState(), broken: '{kapot', locked: true })
 })
 test('a failing save reports false', () => {
   assert.equal(save({ setItem() { throw new Error('vol') } }, newState()), false)

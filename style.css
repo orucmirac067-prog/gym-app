@@ -51,7 +51,7 @@ th:last-child, td:last-child { text-align: right; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .chart .point { fill: var(--accent); stroke: var(--card); stroke-width: 1; }
 .chart .cursor { fill: none; stroke: var(--text); stroke-width: 2; }
-#timer { padding: 10px 16px; border-top: 1px solid var(--line); background: var(--card); }
+#timer { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
 #timer .row { justify-content: space-between; }
 .clock { font-size: 30px; }
 #timer .row.done strong { flex: 1; color: var(--accent); font-size: 20px; }

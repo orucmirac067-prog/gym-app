@@ -1,6 +1,7 @@
 import { newState } from './logic.js'
 
 const KEY = 'gym-app'
+const BROKEN = 'gym-app-kapot'
 
 const text = v => typeof v === 'string'
 const date = v => text(v) && !Number.isNaN(Date.parse(v))
@@ -30,14 +31,19 @@ function parse(raw) {
   }
 }
 
+// broken: unreadable data kept aside until dismissed. locked: that copy failed, so saving would destroy the original.
 export function load(storage) {
-  const raw = storage.getItem(KEY)
-  if (raw === null) return { state: newState(), error: null }
-  const state = parse(raw)
-  if (state) return { state, error: null }
-  try { storage.setItem(KEY + '-kapot', raw) } catch { /* the original stays under KEY until the next save */ }
-  return { state: newState(), error: 'Je gegevens konden niet gelezen worden. Laad je laatste reservekopie in bij Instellingen.' }
+  const raw = storage.getItem(KEY), kept = storage.getItem(BROKEN)
+  const state = raw === null ? newState() : parse(raw)
+  if (state) return { state, broken: kept, locked: false }
+  try {
+    storage.setItem(BROKEN, raw)
+    return { state: newState(), broken: raw, locked: false }
+  } catch {
+    return { state: newState(), broken: raw, locked: true }
+  }
 }
+export const dismissBroken = storage => storage.removeItem(BROKEN)
 
 export function save(storage, state) {
   try {

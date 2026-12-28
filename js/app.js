@@ -1,5 +1,5 @@
 import { parseKg, parseReps, formatKg, startWorkout, prefilledSets, lastSets, record, isNewRecord, chartPoints, finishWorkout, backupDue } from './logic.js'
-import { load, save, backupText, parseBackup } from './store.js'
+import { load, save, dismissBroken, backupText, parseBackup } from './store.js'
 import { h, ask, formatDate } from './dom.js'
 import { chart } from './chart.js'
 import { createTimer } from './timer.js'
@@ -10,18 +10,24 @@ const alertBar = document.querySelector('#alert')
 const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches
 const now = () => new Date().toISOString()
 
-let { state, error: loadError } = load(localStorage)
+let { state, broken, locked } = load(localStorage)
 let view = { screen: 'train' }
 const renderTimer = createTimer(document.querySelector('#timer'), () => state, commit)
 
 function commit() {
-  const saved = save(localStorage, state)
+  const saved = !locked && save(localStorage, state)
   alertBar.textContent = saved ? '' : 'Opslaan is mislukt. Maak nu een reservekopie bij Instellingen.'
 }
 function go(screen, id) {
   view = { screen, id }
   render()
   main.scrollTop = 0
+  if (screen === 'train' && state.active) scrollToNextSet()
+}
+function scrollToNextSet() {
+  const rows = [...main.querySelectorAll('.set:not(.head)')]
+  const last = rows.findLastIndex(r => r.classList.contains('done'))
+  if (last >= 0) (rows[last + 1] ?? rows[last]).scrollIntoView({ block: 'center' })
 }
 function render() {
   const tabs = { train: 'Trainen', progress: 'Progressie', settings: 'Instellingen' }
@@ -55,12 +61,24 @@ const startFields = start => [
   labelled('Startgewicht in kilo', { name: 'kg', inputmode: 'decimal', value: start && formatKg(start.kg) }),
   labelled('Herhalingen bij startgewicht', { name: 'reps', inputmode: 'numeric', value: start && start.reps })]
 
+const brokenNotice = () => broken && h('section', { class: 'notice' },
+  h('p', { class: 'error' }, 'Je gegevens konden niet gelezen worden. Laad je laatste reservekopie in bij Instellingen.'),
+  h('button', { onclick: () => shareFile(broken, 'gym-app-onleesbaar.json').catch(() => {}) }, 'Onleesbare gegevens bewaren'),
+  h('button', { onclick: async () => {
+    if (!await ask('Deze melding en de onleesbare gegevens verwijderen?', 'Verwijderen')) return
+    dismissBroken(localStorage)
+    broken = null
+    locked = false
+    commit()
+    render()
+  } }, 'Melding verwijderen'))
+
 const screens = {
   train: () => (state.active ? trainingScreen() : screens.schedule()),
 
   schedule: () => [
     title('Mijn schema'),
-    loadError && h('p', { class: 'notice error' }, loadError),
+    brokenNotice(),
     !installed && h('p', { class: 'notice' }, 'Open deze pagina in Safari, tik op Deel en kies "Zet op beginscherm". Vul je gegevens pas daarna in: Safari en de app op je beginscherm bewaren apart.'),
     backupDue(state, now()) && h('p', { class: 'notice' }, 'Tijd voor een reservekopie. Je nieuwste trainingen staan alleen op deze telefoon. ',
       h('button', { onclick: () => go('settings') }, 'Naar reservekopie')),
@@ -89,20 +107,28 @@ const screens = {
   day: id => {
     const day = byId(state.days, id)
     const error = h('p', { class: 'error', role: 'alert' })
-    const change = action => { action(); commit(); render() }
+    const change = (action, keepForm = true) => {
+      const form = main.querySelector('form')
+      action()
+      commit()
+      render()
+      if (keepForm) main.querySelector('form').replaceWith(form)
+    }
     const swap = (i, j) => change(() => { [day.items[i], day.items[j]] = [day.items[j], day.items[i]] })
     return [
       title(day.name, () => go('schedule')),
       labelled('Naam van de dag', { value: day.name, onchange: event => {
         const name = event.target.value.trim()
-        if (name) change(() => { day.name = name })
-        else event.target.value = day.name
+        if (name) day.name = name
+        event.target.value = day.name
+        main.querySelector('h1').textContent = day.name
+        commit()
       } }),
       ...day.items.map((item, i) => {
         const name = exerciseName(item.exerciseId)
         const act = (label, text, onclick, disabled) => h('button', { 'aria-label': `${name} ${label}`, onclick, disabled }, text)
         return h('section', { class: 'card item' },
-          h('div', { class: 'row' }, h('strong', { class: 'name' }, name), act('aanpassen', 'Aanpassen', () => go('exercise', { id: item.exerciseId, dayId: id }))),
+          h('div', { class: 'row' }, h('strong', { class: 'name' }, name), act('aanpassen', 'Aanpassen', () => go('exercise', { id: item.exerciseId, back: () => go('day', id) }))),
           h('div', { class: 'row' },
             act('minder sets', '−', () => change(() => { item.sets-- }), item.sets === 1),
             h('span', {}, item.sets === 1 ? '1 set' : `${item.sets} sets`),
@@ -123,9 +149,9 @@ const screens = {
         else if (start.error) error.textContent = start.error
         else change(() => {
           const exercise = findExercise(name.value) ?? addExercise(name.value)
-          if (start.start) exercise.start = start.start
+          exercise.start ??= start.start
           day.items.push({ exerciseId: exercise.id, sets: count })
-        })
+        }, false)
       } },
         h('h2', {}, 'Oefening toevoegen'),
         exerciseOptions(),
@@ -143,11 +169,11 @@ const screens = {
     ]
   },
 
-  exercise: ({ id, dayId }) => {
+  exercise: ({ id, back }) => {
     const exercise = byId(state.exercises, id)
     const error = h('p', { class: 'error', role: 'alert' })
     return [
-      title(exercise.name, () => go('day', dayId)),
+      title(exercise.name, back),
       h('form', { class: 'card', onsubmit: event => {
         event.preventDefault()
         const { name, kg, reps } = event.target.elements
@@ -158,7 +184,7 @@ const screens = {
         else {
           Object.assign(exercise, { name: name.value.trim(), start: start.start })
           commit()
-          go('day', dayId)
+          back()
         }
       } }, labelled('Naam', { name: 'name', value: exercise.name }), startFields(exercise.start), error,
         h('button', { class: 'primary' }, 'Opslaan')),
@@ -180,7 +206,8 @@ const screens = {
     const data = chartPoints(state, id), best = record(state, id)
     return [
       title(exerciseName(id), () => go('progress')),
-      best && h('p', {}, 'Record: ', h('strong', {}, showSet(best))),
+      h('div', { class: 'row' }, h('p', { class: 'name' }, best ? ['Record: ', h('strong', {}, showSet(best))] : ''),
+        h('button', { onclick: () => go('exercise', { id, back: () => go('exerciseChart', id) }) }, 'Aanpassen')),
       ...(data.points.length ? [
         h('section', { class: 'card' },
           h('h2', {}, data.unit === 'kg' ? 'Zwaarste set per training' : 'Meeste herhalingen per training'), chart(data)),
@@ -207,13 +234,17 @@ const screens = {
       commit()
       go('history')
     }
-    const input = (set, key, label, parse, show) => h('input', { 'aria-label': label, value: show(set[key]), inputmode: key === 'kg' ? 'decimal' : 'numeric', onchange: event => {
+    const input = (set, key, label, parse, show) => h('input', { 'aria-label': label, value: show(set[key]), inputmode: key === 'kg' ? 'decimal' : 'numeric', oninput: event => {
       const value = parse(event.target.value)
-      if (value !== null) set[key] = value
+      if (value === null) return
+      set[key] = value
+      commit()
+    }, onchange: event => {
+      const value = parse(event.target.value)
       error.textContent = value === null ? 'Dat is geen geldig getal. De oude waarde blijft staan.' : ''
       event.target.value = show(set[key])
-      commit()
     } })
+    const addError = h('p', { class: 'error', role: 'alert' })
     return [
       title(`${workout.dayName}, ${formatDate(workout.startedAt)}`, () => go('history')), error,
       ...workout.entries.map(entry => {
@@ -229,14 +260,28 @@ const screens = {
             workout.entries = workout.entries.filter(e => e.sets.length)
             commit()
             render()
-          } }, '✕'))))
+          } }, '✕'))),
+          h('button', { 'aria-label': `Set toevoegen bij ${name}`, onclick: () => { entry.sets.push({ ...entry.sets.at(-1) }); commit(); render() } }, '+ Set'))
       }),
+      h('form', { class: 'card', onsubmit: event => {
+        event.preventDefault()
+        const fields = event.target.elements
+        const kg = parseKg(fields.kg.value), reps = parseReps(fields.reps.value)
+        if (!fields.name.value.trim() || kg === null || reps === null) { addError.textContent = 'Vul kilo, herhalingen en een naam in.'; return }
+        const { id: exerciseId } = findExercise(fields.name.value) ?? addExercise(fields.name.value)
+        workout.entries.push({ exerciseId, sets: [{ kg, reps }] })
+        commit()
+        render()
+      } }, exerciseOptions(), labelled('Vergeten oefening', { name: 'name', list: 'exercises' }),
+        labelled('Kilo', { name: 'kg', inputmode: 'decimal' }), labelled('Herhalingen', { name: 'reps', inputmode: 'numeric' }), addError,
+        h('button', {}, 'Vergeten oefening toevoegen')),
       h('button', { class: 'danger wide', onclick: remove }, 'Training verwijderen'),
     ]
   },
 
   settings: message => [
     title('Instellingen'),
+    brokenNotice(),
     h('section', { class: 'card' },
       h('h2', {}, 'Reservekopie'),
       h('p', {}, 'Je gegevens staan alleen op deze telefoon. Verwijder je de app, dan zijn ze weg. Bewaar daarom af en toe een kopie, bijvoorbeeld in Bestanden.'),
@@ -247,18 +292,21 @@ const screens = {
   ],
 }
 
+// Rejects when the person closes the share sheet.
+async function shareFile(text, name) {
+  const file = new File([text], name, { type: 'application/json' })
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] })
+  const link = h('a', { href: URL.createObjectURL(file), download: name })
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
+
 async function exportBackup() {
   const lastBackupAt = now()
   const today = new Date()
   const name = `gym-app-${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}.json`
-  const file = new File([backupText({ ...state, lastBackupAt })], name, { type: 'application/json' })
   try {
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] })
-    else {
-      const link = h('a', { href: URL.createObjectURL(file), download: name })
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    }
+    await shareFile(backupText({ ...state, lastBackupAt }), name)
   } catch {
     return go('settings', 'De reservekopie is niet bewaard.')
   }
@@ -276,7 +324,7 @@ async function importBackup(event) {
   }
   if (!await ask(`Alles op deze telefoon vervangen door deze kopie met ${restored.workouts.length} trainingen?`, 'Vervangen')) return go('settings')
   state = restored
-  loadError = null
+  locked = false
   commit()
   go('settings', 'De reservekopie is ingeladen.')
 }
@@ -325,6 +373,7 @@ function exerciseSection(entry) {
     const input = (key, label, inputmode) => h('input', { 'aria-label': `${label} set ${i + 1} ${name}`, inputmode, value: set[key], onfocus: e => e.target.select(), oninput: event => {
       set[key] = event.target.value
       set.done = false
+      message.textContent = ''
       show()
       commit()
     } })
@@ -366,4 +415,4 @@ function exerciseSection(entry) {
 
 navigator.storage?.persist?.()
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' })
-render()
+go('train')

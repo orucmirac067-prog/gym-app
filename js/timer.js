@@ -28,9 +28,6 @@ export function createTimer(bar, getState, commit) {
   let ticking
 
   function start(seconds) {
-    // iOS only allows sound that was unlocked by a tap.
-    audio ??= window.AudioContext && new AudioContext()
-    audio?.resume()
     const state = getState()
     state.restSeconds = seconds
     state.timerEndsAt = new Date(Date.now() + seconds * 1000).toISOString()
@@ -83,6 +80,12 @@ export function createTimer(bar, getState, commit) {
     else bar.replaceChildren(h('button', { class: 'wide', onclick: () => { setup = true; render() } }, 'Timer'))
   }
 
+  // iOS only allows sound after a tap, and again after a reload or a visit to another app.
+  document.addEventListener('click', () => {
+    if (!getState().timerEndsAt || !window.AudioContext) return
+    audio ??= new AudioContext()
+    if (audio.state !== 'running') audio.resume()
+  })
   document.addEventListener('visibilitychange', () => { if (!document.hidden && getState().timerEndsAt) render() })
   return render
 }
