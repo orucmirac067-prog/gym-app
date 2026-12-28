@@ -82,3 +82,10 @@ export function backupDue(state, now) {
   const since = state.lastBackupAt ?? unsaved.map(w => w.finishedAt).sort()[0]
   return Date.parse(now) - Date.parse(since) > BACKUP_DAYS * 864e5
 }
+
+export function parseDuration(minutes, seconds) {
+  const parts = [minutes, seconds].map(v => String(v).trim() || '0')
+  if (!parts.every(p => /^\d{1,2}$/.test(p))) return null
+  return Number(parts[0]) * 60 + Number(parts[1]) || null
+}
+export const remainingSeconds = (timerEndsAt, now) => Math.max(0, Math.ceil((Date.parse(timerEndsAt) - Date.parse(now)) / 1000))

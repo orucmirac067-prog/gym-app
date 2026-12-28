@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newState, parseKg, parseReps, formatKg, startWorkout, lastSets, isNewRecord, chartPoints, finishWorkout, backupDue } from '../js/logic.js'
+import { newState, parseKg, parseReps, formatKg, startWorkout, lastSets, isNewRecord, chartPoints, finishWorkout, backupDue, parseDuration, remainingSeconds } from '../js/logic.js'
 
 const eq = assert.deepEqual
 const day = n => new Date(Date.UTC(2026, 0, n, 18)).toISOString()
@@ -111,4 +111,12 @@ test('backupDue after 14 days with workouts that are not in a backup', () => {
   eq(backupDue(s, day(20)), false)
   s.workouts.push(workout(3, 'e1', sets([60, 8])))
   eq([backupDue(s, day(15)), backupDue(s, day(17))], [false, true])
+})
+
+test('parseDuration accepts any time from 1 second to 99:59', () => {
+  eq([['1', '30'], ['3', ''], ['', '45'], ['0', '90']].map(a => parseDuration(...a)), [90, 180, 45, 90])
+  eq([['0', '0'], ['', ''], ['x', '1'], ['-1', '0'], ['100', '0'], ['1,5', '0']].map(a => parseDuration(...a)), Array(6).fill(null))
+})
+test('remainingSeconds rounds up and stops at 0', () => {
+  eq([day(1), '2026-01-01T17:58:30.500Z', day(2)].map(now => remainingSeconds(day(1), now)), [0, 90, 0])
 })
