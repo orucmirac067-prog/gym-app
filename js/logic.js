@@ -16,27 +16,33 @@ export const formatKg = n => String(n).replace('.', ',')
 
 const byDate = workouts => workouts.toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
 const setsOf = (workout, exerciseId) => workout.entries.filter(e => e.exerciseId === exerciseId).flatMap(e => e.sets)
+// Warm-up sets never count for records, the chart or "last time".
+const workingSets = (workout, exerciseId) => setsOf(workout, exerciseId).filter(s => !s.warmup)
 
 export function lastSets(state, exerciseId) {
-  const workout = byDate(state.workouts).findLast(w => setsOf(w, exerciseId).length)
+  const workout = byDate(state.workouts).findLast(w => workingSets(w, exerciseId).length)
   if (workout) return { date: workout.startedAt, sets: setsOf(workout, exerciseId) }
   const start = state.exercises.find(e => e.id === exerciseId)?.start
   return start ? { date: null, sets: [{ kg: start.kg, reps: start.reps }] } : null
 }
 
-export function prefilledSets(state, exerciseId, count) {
-  const last = lastSets(state, exerciseId)?.sets
-  return Array.from({ length: count }, (_, i) => {
-    const set = last?.[i] ?? last?.at(-1)
-    return { kg: set ? formatKg(set.kg) : '', reps: set ? String(set.reps) : '', done: false }
-  })
+export function prefilledSets(state, exerciseId, count, warmups = 0) {
+  const last = lastSets(state, exerciseId)?.sets ?? []
+  const fill = (n, warmup) => {
+    const before = last.filter(s => !!s.warmup === warmup)
+    return Array.from({ length: n }, (_, i) => {
+      const set = before[i] ?? before.at(-1)
+      return { kg: set ? formatKg(set.kg) : '', reps: set ? String(set.reps) : '', done: false, ...(warmup && { warmup }) }
+    })
+  }
+  return [...fill(warmups, true), ...fill(count, false)]
 }
 
 export function startWorkout(state, dayId, now) {
   const day = state.days.find(d => d.id === dayId)
   state.active = {
     id: crypto.randomUUID(), dayName: day.name, startedAt: now,
-    entries: day.items.map(i => ({ exerciseId: i.exerciseId, sets: prefilledSets(state, i.exerciseId, i.sets) })),
+    entries: day.items.map(i => ({ exerciseId: i.exerciseId, sets: prefilledSets(state, i.exerciseId, i.sets, i.warmups) })),
   }
 }
 
@@ -46,31 +52,40 @@ const beats = (a, b) => a.kg > b.kg || (a.kg === b.kg && a.reps > b.reps)
 // Best set of all finished workouts and the start weight.
 export function record(state, exerciseId) {
   const start = state.exercises.find(e => e.id === exerciseId)?.start
-  const sets = state.workouts.flatMap(w => setsOf(w, exerciseId))
+  const sets = state.workouts.flatMap(w => workingSets(w, exerciseId))
   if (start) sets.push(start)
   return sets.reduce((best, s) => (!best || beats(s, best) ? s : best), null)
 }
 
 export function isNewRecord(state, exerciseId, set) {
   const best = record(state, exerciseId)
-  if (!best) return false
-  const others = setsOf(state.active, exerciseId).filter(s => s.done && s !== set).map(toNumbers)
+  if (!best || set.warmup) return false
+  const others = workingSets(state.active, exerciseId).filter(s => s.done && s !== set).map(toNumbers)
   return [best, ...others].every(other => beats(toNumbers(set), other))
 }
 
 export function chartPoints(state, exerciseId) {
-  const workouts = byDate(state.workouts).filter(w => setsOf(w, exerciseId).length)
-  const unit = workouts.some(w => setsOf(w, exerciseId).some(s => s.kg > 0)) ? 'kg' : 'reps'
-  return { unit, points: workouts.map(w => ({ date: w.startedAt, value: Math.max(...setsOf(w, exerciseId).map(s => s[unit])) })) }
+  const workouts = byDate(state.workouts).filter(w => workingSets(w, exerciseId).length)
+  const unit = workouts.some(w => workingSets(w, exerciseId).some(s => s.kg > 0)) ? 'kg' : 'reps'
+  return { unit, points: workouts.map(w => ({ date: w.startedAt, value: Math.max(...workingSets(w, exerciseId).map(s => s[unit])) })) }
 }
+
+// Every finished workout with this exercise, newest first.
+export const exerciseLog = (state, exerciseId) => byDate(state.workouts).toReversed()
+  .map(w => ({ date: w.startedAt, sets: setsOf(w, exerciseId) })).filter(w => w.sets.length)
+
+export const minutes = workout => Math.max(0, Math.round((Date.parse(workout.finishedAt) - Date.parse(workout.startedAt)) / 60000))
+
+const noteOf = ({ note }) => (note?.trim() ? { note: note.trim() } : {})
 
 export function finishWorkout(state, now) {
   const entries = state.active.entries
-    .map(e => ({ exerciseId: e.exerciseId, sets: e.sets.filter(s => s.done).map(toNumbers) }))
+    .map(e => ({ exerciseId: e.exerciseId, sets: e.sets.filter(s => s.done).map(s => ({ ...toNumbers(s), ...(s.warmup && { warmup: true }), ...noteOf(s) })) }))
     .filter(e => e.sets.length)
   if (!entries.length) return false
   const { id, dayName, startedAt } = state.active
-  state.workouts.push({ id, dayName, startedAt, finishedAt: now, entries })
+  const bodyWeight = parseKg(state.active.bodyWeight ?? '')
+  state.workouts.push({ id, dayName, startedAt, finishedAt: now, entries, ...(bodyWeight && { bodyWeight }), ...noteOf(state.active) })
   state.active = null
   return true
 }

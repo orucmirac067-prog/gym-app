@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newState, parseKg, parseReps, formatKg, startWorkout, lastSets, isNewRecord, chartPoints, finishWorkout, backupDue, parseDuration, remainingSeconds } from '../js/logic.js'
+import { newState, parseKg, parseReps, formatKg, startWorkout, lastSets, isNewRecord, chartPoints, finishWorkout, backupDue, parseDuration, remainingSeconds, minutes, exerciseLog } from '../js/logic.js'
 
 const eq = assert.deepEqual
 const day = n => new Date(Date.UTC(2026, 0, n, 18)).toISOString()
@@ -119,4 +119,29 @@ test('parseDuration accepts any time from 1 second to 99:59', () => {
 })
 test('remainingSeconds rounds up and stops at 0', () => {
   eq([day(1), '2026-01-01T17:58:30.500Z', day(2)].map(now => remainingSeconds(day(1), now)), [0, 90, 0])
+})
+
+test('warm-up sets are prefilled from warm-ups and never count as record, chart point or last time', () => {
+  const s = stateWith([workout(1, 'e1', [{ kg: 70, reps: 1, warmup: true }, { kg: 90, reps: 7, note: 'Plus 1' }]), workout(2, 'e1', [{ kg: 200, reps: 1, warmup: true }])])
+  s.days[0].items[0] = { exerciseId: 'e1', sets: 1, warmups: 1 }
+  startWorkout(s, 'd1', day(3))
+  const [warmup, working] = s.active.entries[0].sets
+  eq([warmup, working], [{ kg: '70', reps: '1', done: false, warmup: true }, { kg: '90', reps: '7', done: false }])
+  eq(chartPoints(s, 'e1').points.map(p => p.value), [90])
+  Object.assign(warmup, { kg: '100', done: true })
+  Object.assign(working, { kg: '95', done: true })
+  eq([isNewRecord(s, 'e1', warmup), isNewRecord(s, 'e1', working)], [false, true])
+})
+test('finishWorkout keeps warm-ups, notes and body weight, and leaves empty ones out', () => {
+  const s = stateWith([])
+  startWorkout(s, 'd1', day(3))
+  tick(s, 0, '40', '1').warmup = true
+  tick(s, 1, '60', '8').note = ' Zwaar '
+  tick(s, 2, '60', '7').note = ' '
+  Object.assign(s.active, { bodyWeight: '80,5', note: 'Moe' })
+  finishWorkout(s, new Date(Date.parse(day(3)) + 71 * 60000).toISOString())
+  const [w] = s.workouts
+  eq(w.entries[0].sets, [{ kg: 40, reps: 1, warmup: true }, { kg: 60, reps: 8, note: 'Zwaar' }, { kg: 60, reps: 7 }])
+  eq([w.bodyWeight, w.note, minutes(w)], [80.5, 'Moe', 71])
+  eq(exerciseLog(s, 'e1').map(e => e.sets.length), [3])
 })

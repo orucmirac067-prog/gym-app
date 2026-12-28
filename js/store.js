@@ -8,19 +8,25 @@ const date = v => text(v) && !Number.isNaN(Date.parse(v))
 const count = v => Number.isInteger(v) && v > 0
 const number = v => Number.isFinite(v) && v >= 0
 const list = (v, check) => Array.isArray(v) && v.every(x => x && check(x))
+// Fields added after the first release: older data does not have them.
+const optional = (v, check) => v === undefined || check(v)
+const yesNo = v => typeof v === 'boolean'
 const orNull = (v, check) => v === null || check(v)
 
 function isValid(s) {
-  if (!s || s.version !== 1 || !list(s.exercises, e => text(e.id) && text(e.name) && orNull(e.start, lifted))) return false
+  if (!s || s.version !== 1 || !list(s.exercises, e => text(e.id) && text(e.name) && orNull(e.start, lifted) && optional(e.note, text))) return false
   const known = new Set(s.exercises.map(e => e.id))
   const entries = (v, check) => list(v, e => known.has(e.exerciseId) && list(e.sets, check))
-  return list(s.days, d => text(d.id) && text(d.name) && list(d.items, i => known.has(i.exerciseId) && count(i.sets)))
-    && list(s.workouts, w => text(w.id) && text(w.dayName) && date(w.startedAt) && date(w.finishedAt) && entries(w.entries, lifted))
+  return list(s.days, d => text(d.id) && text(d.name) && list(d.items, i => known.has(i.exerciseId) && count(i.sets) && optional(i.warmups, v => v === 0 || count(v))) && optional(d.note, text))
+    && list(s.workouts, w => text(w.id) && text(w.dayName) && date(w.startedAt) && date(w.finishedAt) && entries(w.entries, lifted)
+      && optional(w.bodyWeight, number) && optional(w.note, text))
     && orNull(s.active, a => a && text(a.id) && text(a.dayName) && date(a.startedAt)
-      && entries(a.entries, x => text(x.kg) && text(x.reps) && typeof x.done === 'boolean'))
+      && entries(a.entries, x => text(x.kg) && text(x.reps) && yesNo(x.done) && extras(x))
+      && optional(a.bodyWeight, text) && optional(a.note, text))
     && orNull(s.lastBackupAt, date) && orNull(s.timerEndsAt, date) && count(s.restSeconds)
 }
-const lifted = s => !!s && number(s.kg) && count(s.reps)
+const extras = s => optional(s.warmup, yesNo) && optional(s.note, text)
+const lifted = s => !!s && number(s.kg) && count(s.reps) && extras(s)
 
 function parse(raw) {
   try {

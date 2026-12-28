@@ -42,6 +42,14 @@ test('a backup restores the same state', () => {
   const s = full()
   assert.deepEqual(parseBackup(backupText(s)), s)
 })
+test('warm-ups, notes and body weight survive a backup', () => {
+  const s = full()
+  s.exercises[0].note = 'Hoogte 3'
+  Object.assign(s.days[0], { note: 'Rustig' }).items[0].warmups = 0
+  Object.assign(s.workouts[0], { bodyWeight: 80.5, note: 'Moe' }).entries[0].sets[0] = { kg: 40, reps: 1, warmup: true, note: 'Licht' }
+  Object.assign(s.active, { bodyWeight: '80,', note: '' }).entries[0].sets[0].warmup = true
+  assert.deepEqual(parseBackup(backupText(s)), s)
+})
 test('a broken or foreign backup is refused', () => {
   const broken = change => { const s = full(); change(s); return JSON.stringify(s) }
   const cases = ['{kapot', '{}', 'null', '[]',
@@ -52,6 +60,11 @@ test('a broken or foreign backup is refused', () => {
     broken(s => { s.days[0].items[0].sets = 0 }),
     broken(s => { s.exercises[0].name = 5 }),
     broken(s => { s.active.entries[0].sets[0].kg = 60 }),
-    broken(s => { s.restSeconds = 'lang' })]
+    broken(s => { s.restSeconds = 'lang' }),
+    broken(s => { s.days[0].items[0].warmups = -1 }),
+    broken(s => { s.exercises[0].note = 5 }),
+    broken(s => { s.workouts[0].bodyWeight = '80' }),
+    broken(s => { s.workouts[0].entries[0].sets[0].warmup = 'ja' }),
+    broken(s => { s.active.entries[0].sets[0].note = {} })]
   for (const text of cases) assert.throws(() => parseBackup(text), /reservekopie/, text.slice(0, 60))
 })
